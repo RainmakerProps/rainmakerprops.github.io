@@ -93,7 +93,8 @@ td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--rule);font-w
   <div class="two"><label class="sidebox">Side<select class="side-in"><option value="over">Over</option><option value="under">Under</option></select></label><label class="linebox">Number<input class="line" placeholder="24.5"></label></div>
   <button class="btn quiet">Add to slip</button><p class="err" role="alert"></p></form>
  <form class="card" id="slip" autocomplete="off"><h2>Your slip</h2><p id="none" style="margin:0 0 10px;color:var(--soft);font-size:15px">Add a pick to start. Add more than one for a parlay.</p><ul id="picks"></ul>
-  <div id="money" hidden><div class="two"><label>Odds<input id="odds" placeholder="-110"></label><label>Stake ($)<input id="stake" inputmode="decimal" placeholder="10"></label></div>
+  <div id="money" hidden><div class="two"><label>Percent<input id="odds" placeholder="57%"></label><label>Stake ($)<input id="stake" inputmode="decimal" placeholder="10"></label></div>
+  <label>Total payout on DraftKings ($), optional<input id="pays" inputmode="decimal" placeholder="Worked out for you"></label><p id="quote" class="who" aria-live="polite"></p>
   <label class="tick"><input type="checkbox" id="bonus">Bonus bet</label><button class="btn" id="place">Track this bet</button><p class="err" role="alert"></p></div>
 </form>
 </div>
@@ -200,7 +201,11 @@ function gradeLeg(l,g){
  o.v=v;const up=l.ou=='over';if(over)return{...o,r:v==line?'push':(v>line)==up?'won':'lost'};
  o.r=v>line?(drops?(up?'winning':'losing'):up?'safe':'dead'):up?'losing':'winning';
  const f=played(l.league,g);if(pace&&f>=.1)o.pace=Math.round(v/f*10)/10;return o}
-const toWin=b=>b.stake*(b.odds>0?b.odds/100:100/-b.odds);
+const toWin=b=>b.pays?b.pays-(b.bonus?0:b.stake):b.pct?b.stake*(100/b.pct-1):b.stake*(b.odds>0?b.odds/100:100/-b.odds);
+const price=b=>b.pct?b.pct+'%':(b.odds>0?'+':'')+b.odds;
+function readPrice(t){                                    // "57", "57%" or American odds such as -110
+ t=String(t).replace(/\s/g,'');const n=Number(t.replace(/[%+]/g,''));if(!t||!isFinite(n))return null;
+ if(n>0&&n<100&&!t.startsWith('+'))return{pct:n};if(!t.includes('%')&&Number.isInteger(n)&&Math.abs(n)>=100)return{odds:n};return null}
 function gradeBet(b,L){
  const lost=b.bonus?0:-b.stake,m=b.manual;
  if(m){if(m.r=='paid'){const p=m.paid-(b.bonus?0:b.stake);return{r:p>0?'won':p<0?'lost':'push',profit:p,note:'Set by you'}}return{r:m.r,profit:{won:toWin(b),lost}[m.r]||0,note:'Set by you'}}
@@ -239,14 +244,14 @@ function legHtml(l,o,id){const g=games[keyOf(l)]?.g,counts=['prop','total','tota
  const fresh=id in seen&&seen[id]!==val?' new':'';seen[id]=val;
  return`<div class="leg ${tone(o.r)}"><div class="pick">${esc(legName(l))}</div><div class="val${fresh}">${esc(val)}</div><div class="game">${esc(LEAGUES[l.league].name)}: ${score}</div><div class="side">${esc(side)}</div>${bar}</div>`}
 function betHtml({b,g}){const n=b.legs.length,end=ENDED.includes(g.r),hit=g.L.filter(x=>x.r=='won'||x.r=='safe').length,a=(k,t)=>`<button class="link" data-a="${k}">${t}</button>`;
- return`<article class="bet ${tone(g.r)}" data-id="${b.id}"><div class="bhead"><span class="word">${WORD[g.r]}</span><span>${n>1?`${n}-leg parlay, ${hit} hit`:'Single'} at ${b.odds>0?'+':''}${b.odds}${b.bonus?', bonus bet':''}</span><span class="money">${end?(g.profit>0?'+':'')+cash(g.profit):`${cash(b.stake)} to win ${cash(toWin(b))}`}</span></div>
+ return`<article class="bet ${tone(g.r)}" data-id="${b.id}"><div class="bhead"><span class="word">${WORD[g.r]}</span><span>${n>1?`${n}-leg parlay, ${hit} hit`:'Single'} at ${price(b)}${b.bonus?', bonus bet':''}</span><span class="money">${end?(g.profit>0?'+':'')+cash(g.profit):`${cash(b.stake)} to win ${cash(toWin(b))}`}</span></div>
  ${g.note?`<p class="note">${esc(g.note)}</p>`:''}${b.legs.map((l,i)=>legHtml(l,g.L[i],b.id+i)).join('')}
  <div class="acts">${g.r=='check'||editing.has(b.id)?(b.manual?a('auto','Go back to automatic'):a('won','Won')+a('lost','Lost')+a('void','Void')+`<input aria-label="Total paid back in dollars" placeholder="Paid back">`+a('paid','Save payout'))+a('delete','Delete')+(g.r=='check'?'':a('close','Close')):a('edit','Edit')}</div></article>`}
 function draw(force){
  const all=bets.map(b=>({b,g:graded(b)})),end=x=>ENDED.includes(x.g.r),open=all.filter(x=>!end(x)),net=all.reduce((t,x)=>t+(end(x)?x.g.profit:0),0),rank={check:0,winning:1,losing:1,safe:1,dead:2,waiting:3};
  $('tiles').innerHTML=[[all.filter(x=>x.g.r=='won').length,'Won'],[all.filter(x=>x.g.r=='lost').length,'Lost'],[open.length,'Open'],['$'+Math.round(open.reduce((t,x)=>t+(x.b.bonus?0:x.b.stake),0)),'At risk'],[(net>0?'+':net<0?'-':'')+'$'+Math.abs(Math.round(net)),'Settled']].map(([n,t])=>`<div class="tile"><b>${n}</b>${t}</div>`).join('');
  if(force||!document.activeElement?.closest?.('.acts input')){
-  const html=all.length?all.sort((x,y)=>(rank[x.g.r]??4)-(rank[y.g.r]??4)).map(betHtml).join(''):`<div class="empty">No bets yet. Search a team or a player, add the pick to your slip, then enter the odds and stake. Finished bets clear at ${DAY_ENDS} AM.</div>`;
+  const html=all.length?all.sort((x,y)=>(rank[x.g.r]??4)-(rank[y.g.r]??4)).map(betHtml).join(''):`<div class="empty">No bets yet. Search a team or a player, add the pick to your slip, then enter the percent and stake. Finished bets clear at ${DAY_ENDS} AM.</div>`;
   if(html!=lastHtml){const f=document.activeElement?.dataset?.a,id=document.activeElement?.closest?.('.bet')?.dataset.id;$('bets').innerHTML=lastHtml=html;if(f)document.querySelector(`.bet[data-id="${id}"] [data-a="${f}"]`)?.focus()}}
  $('past').hidden=!past.length;$('days').innerHTML=`<table><tr><th>Day<th>Record<th>Net</tr>${past.map(d=>`<tr><td>${esc(new Date(d.day+'T12:00').toLocaleDateString([],{weekday:'short',month:'short',day:'numeric'}))}<td>${d.won} won, ${d.lost} lost${d.push?`, ${d.push} push`:''}<td>${d.net>0?'+':''}${cash(d.net)}</tr>`).join('')}</table>`;
  $('warn').hidden=!trouble;$('warn').textContent=trouble;tick()}
@@ -301,9 +306,11 @@ const openForm=on=>{$('entry').classList.toggle('open',on);$('adder').setAttribu
 const resets=[section('team'),section('prop')];
 function showSlip(){$('none').hidden=picks.length>0;$('money').hidden=!picks.length;$('picks').innerHTML=picks.map((l,i)=>`<li><span>${esc(legName(l))}</span><button type="button" class="link" data-i="${i}" aria-label="Remove ${esc(legName(l))}">Remove</button></li>`).join('');$('place').textContent=picks.length>1?`Track this ${picks.length}-leg parlay`:'Track this bet'}
 $('picks').onclick=e=>{if(e.target.dataset.i){picks.splice(+e.target.dataset.i,1);showSlip()}};
-$('slip').onsubmit=e=>{e.preventDefault();if(!picks.length)return;const err=$('money').querySelector('.err'),odds=Number($('odds').value.replace(/[+\s]/g,'')),stake=parseFloat($('stake').value.replace(/[$,\s]/g,''));
- if(!Number.isInteger(odds)||Math.abs(odds)<100)return err.textContent='Enter American odds, such as -110 or +250.';if(!(stake>0&&stake<1e7))return err.textContent='Enter your stake in dollars.';err.textContent='';
- bets.push({id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),odds,stake:Math.round(stake*100)/100,bonus:$('bonus').checked,legs:picks});picks=[];$('odds').value='';$('bonus').checked=false;save();showSlip();openForm(false);draw();refresh()};
+$('slip').onsubmit=e=>{e.preventDefault();if(!picks.length)return;const err=$('money').querySelector('.err'),p=readPrice($('odds').value),stake=parseFloat($('stake').value.replace(/[$,\s]/g,''));
+ if(!p)return err.textContent='Enter the percent from DraftKings, such as 57%.';if(!(stake>0&&stake<1e7))return err.textContent='Enter your stake in dollars.';const rawPay=$('pays').value.replace(/[$,\s]/g,''),pays=Number(rawPay);if(rawPay&&!(pays>($('bonus').checked?0:stake)&&pays<1e8))return err.textContent='The payout should be more than your stake. Leave it blank if you are not sure.';err.textContent='';
+ bets.push({id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),...p,...(rawPay?{pays}:{}),stake:Math.round(stake*100)/100,bonus:$('bonus').checked,legs:picks});picks=[];$('odds').value=$('pays').value=$('quote').textContent='';$('bonus').checked=false;save();showSlip();openForm(false);draw();refresh()};
+$('slip').oninput=()=>{const p=readPrice($('odds').value),stake=parseFloat($('stake').value.replace(/[$,\s]/g,'')),bonus=$('bonus').checked,pays=Number($('pays').value.replace(/[$,\s]/g,''))||0;
+ const w=p&&stake>0?toWin({...p,stake,bonus,pays}):0;$('quote').textContent=w>0?`Wins ${cash(w)}${bonus?'':`, ${cash(w+stake)} back in total`}`:''};
 $('date').value=dayOf(Date.now());$('date').onchange=()=>{resets.forEach(r=>r());if($('date').value)slate($('date').value)};
 </script>
 <script>
