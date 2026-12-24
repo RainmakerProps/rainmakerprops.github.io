@@ -47,6 +47,7 @@ input,select{background:var(--field);border:1px solid var(--soft);border-radius:
 .leg{position:relative;padding:10px 16px 12px;display:grid;grid-template-columns:1fr auto;gap:2px 16px}.leg+.leg{border-top:1px solid var(--rule)}
 .pick{font-weight:600}.val{font:600 30px/1 var(--num);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
 .game,.side{font-size:14px;color:var(--soft)}.side{text-align:right}.leg.ask{grid-template-columns:1fr}.leg.ask .side{text-align:left;color:var(--ink)}
+.tag{display:inline-block;margin-left:8px;padding:1px 8px;border-radius:10px;font-size:13px;font-weight:600;white-space:nowrap;background:var(--track);color:var(--soft)}.tag.yes{background:var(--win);color:var(--panel)}.tag.no{background:var(--lose);color:var(--panel)}.tag.plain{background:none;padding:1px 0;color:var(--soft)}
 .live{color:var(--win);font-weight:600}
 .ruler{grid-column:1/-1;position:relative;height:12px;background:var(--track);margin:8px 0 2px}.ruler i{position:absolute;inset:0 auto 0 0;background:var(--soft)}
 .leg.good .ruler i{background:var(--win)}.leg.bad .ruler i{background:var(--lose)}.ruler u{position:absolute;top:-4px;bottom:-4px;width:4px;margin-left:-2px;background:var(--mark)}
@@ -72,6 +73,7 @@ td,th{text-align:left;padding:6px 4px;border-bottom:1px solid var(--rule);font-w
 [data-look=night] .leg{padding:11px 16px;isolation:isolate}[data-look=night] .ruler{grid-column:auto;position:absolute;inset:0;height:auto;margin:0;background:none;z-index:-1}
 [data-look=night] .ruler i{background:#352968}[data-look=night] .leg.good .ruler i{background:#17584f}[data-look=night] .leg.bad .ruler i{background:#64264c}
 [data-look=night] .ruler u{top:auto;height:12px;bottom:0;width:4px}[data-look=night] .val{font-size:34px}[data-look=night] .leg.good .val,[data-look=night] .leg.bad .val{color:#fff}
+[data-look=night] .tag{background:#170f38;color:#d9d1f7}[data-look=night] .tag.yes{background:var(--win);color:#0f0928}[data-look=night] .tag.no{background:var(--lose);color:#0f0928}[data-look=night] .tag.plain{background:none}
 [data-look=night] .game,[data-look=night] .side{color:#d9d1f7}
 @media(max-width:900px){main,[data-look=night] main,[data-look=ticket] #entry{grid-template-columns:1fr}#adder{display:block}#entry:not(.open){display:none!important}[data-look=night] #entry{order:0}.leg .game,.leg .side{grid-column:1/-1;text-align:left}main{padding:14px}.top{padding:14px}.tiles{margin:0;width:100%;display:grid;grid-template-columns:repeat(5,1fr);gap:4px}.tile{min-width:0;padding:5px 2px 6px;font-size:12px}.tile b,[data-look] .tile b{font-size:19px}
 .pick{font-size:15px}.val{font-size:26px}}
@@ -162,10 +164,11 @@ async function findPlayers(q){
 async function position(p){try{const j=await getJSON(`${API}${LEAGUES[p.league].path}/teams/${encodeURIComponent(p.team)}/roster`);
   return(j.athletes||[]).flatMap(a=>a.items||[a]).find(a=>String(a.id)==p.id)?.position?.abbreviation||''}catch(e){return''}}
 function readGame(j){
- const c=j.header?.competitions?.[0]||{},s=c.status||{},t=s.type||{},g={state:t.state||'pre',status:t.name||'',done:!!t.completed||t.state=='post',detail:t.shortDetail||t.detail||'',period:s.period,clock:s.displayClock,teams:{},players:{}};
- for(const x of c.competitors||[]){const v=x.score?.displayValue??x.score;g.teams[x.homeAway]={abbr:x.team?.abbreviation||'?',score:v==null||v===''?null:num(v),parts:(x.linescores||[]).map(l=>num(l.displayValue??l.value))}}
+ const c=j.header?.competitions?.[0]||{},s=c.status||{},t=s.type||{},g={state:t.state||'pre',status:t.name||'',done:!!t.completed||t.state=='post',detail:t.shortDetail||t.detail||'',period:s.period,clock:s.displayClock,teams:{},players:{},ball:null};const sideOf={};
+ for(const x of c.competitors||[]){sideOf[x.team?.id]=x.homeAway;if(x.possession===true)g.ball=x.homeAway;const v=x.score?.displayValue??x.score;g.teams[x.homeAway]={abbr:x.team?.abbreviation||'?',score:v==null||v===''?null:num(v),parts:(x.linescores||[]).map(l=>num(l.displayValue??l.value))}}
+ const dr=j.drives?.current;if(!g.ball&&dr?.team&&!dr.result)g.ball=sideOf[dr.team.id]||null;
  for(const side of j.boxscore?.players||[])for(const b of side.statistics||[])for(const a of b.athletes||[]){const id=String(a.athlete?.id||a.athlete?.displayName||'');if(!id)continue;
-  const p=g.players[id]??={name:a.athlete.displayName||'',dnp:false,stats:{}};p.dnp||=!!a.didNotPlay;
+  const p=g.players[id]??={name:a.athlete.displayName||'',dnp:false,stats:{}};p.side=sideOf[side.team?.id];p.on||=!!a.active;p.out||=!!a.ejected;p.dnp||=!!a.didNotPlay;
   if(a.stats?.length)p.stats[b.name||b.type||'']=Object.fromEntries((b.keys||[]).map((k,i)=>[k,a.stats[i]]))}
  return g}
 
@@ -234,6 +237,14 @@ function legName(l){const h=LEAGUES[l.league].sport=='baseball'?'first 5':'1st h
   spread1:()=>`${l.name} ${h} ${signed(l.line)}`,ml1:()=>`${l.name} ${h} moneyline`,total1:()=>`${l.matchup} ${h} ${l.ou} ${l.line}`,teamtotal:()=>`${l.name} team total ${l.ou} ${l.line}`}[l.market]()}
 
 /* ---------- drawing ---------- */
+function statusTag(l,g){                                  // is the player in the game, or their unit on the field?
+ if(!g||l.market!='prop'||g.state!='in'||/^half|^end/i.test(g.detail)||/HALFTIME|END_PERIOD|DELAY/.test(g.status))return'';
+ const sport=LEAGUES[l.league].sport,p=g.players[l.pid],tag=(on,t)=>`<span class="tag ${on}">${esc(t)}</span>`;
+ if(sport=='basketball'){if(!p)return'';const f=num(Object.values(p.stats).find(b=>'fouls'in b)?.fouls),max=l.league=='nba'?6:5,n=Object.values(g.players).filter(x=>x.side==p.side&&x.on).length;
+  if(p.out)return tag('no','Ejected');if(f>=max)return tag('no','Fouled out');
+  return(n>=4&&n<=6?tag(p.on?'yes':'',p.on?'In the game':'On the bench'):'')+(f?tag(f>=max-1?'no':'plain',f+(f==1?' foul':' fouls')):'')}
+ if(sport=='football'){const side=p?.side||l.team;if(!side||!g.ball)return'';const off=g.ball==side,mine=l.stat=='tkl'||l.stat=='sack'?!off:off;return tag(mine?'yes':'',off?'Offense on the field':'Defense on the field')}
+ return''}
 const WORD={waiting:'Not started',winning:'Winning',losing:'Not there yet',even:'Even',safe:'Cleared',dead:'Dead',won:'Won',lost:'Lost',push:'Push',void:'Void',check:'Needs your call'};
 const tone=r=>['winning','safe','won'].includes(r)?'good':['lost','dead'].includes(r)?'bad':r=='check'?'ask':'flat';
 function legHtml(l,o,id){const g=games[keyOf(l)]?.g,counts=['prop','total','total1','teamtotal'].includes(l.market)&&l.stat!='dd'&&l.stat!='td3';let val='',bar='',side=WORD[o.r];
@@ -242,7 +253,7 @@ function legHtml(l,o,id){const g=games[keyOf(l)]?.g,counts=['prop','total','tota
  if(counts&&l.ou=='over'&&o.r=='losing')side=`Needs ${Math.floor(l.line-o.v)+1} more`;if(o.pace!=null)side+=`, on pace for ${o.pace}`;if(o.note)side=o.r=='void'?'Void: did not play':o.note;
  const t=g?.teams,score=g&&g.state!='pre'&&t.home&&t.away&&t.home.score!=null?`${esc(t.away.abbr)} ${t.away.score}, ${esc(t.home.abbr)} ${t.home.score} <span class="${g.state=='in'?'live':''}">${esc(g.detail)}</span>`:`${esc(l.matchup)}, ${esc(new Date(l.start).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}))}`;
  const fresh=id in seen&&seen[id]!==val?' new':'';seen[id]=val;
- return`<div class="leg ${tone(o.r)}"><div class="pick">${esc(legName(l))}</div><div class="val${fresh}">${esc(val)}</div><div class="game">${esc(LEAGUES[l.league].name)}: ${score}</div><div class="side">${esc(side)}</div>${bar}</div>`}
+ return`<div class="leg ${tone(o.r)}"><div class="pick">${esc(legName(l))}${statusTag(l,g)}</div><div class="val${fresh}">${esc(val)}</div><div class="game">${esc(LEAGUES[l.league].name)}: ${score}</div><div class="side">${esc(side)}</div>${bar}</div>`}
 function betHtml({b,g}){const n=b.legs.length,end=ENDED.includes(g.r),hit=g.L.filter(x=>x.r=='won'||x.r=='safe').length,a=(k,t)=>`<button class="link" data-a="${k}">${t}</button>`;
  return`<article class="bet ${tone(g.r)}" data-id="${b.id}"><div class="bhead"><span class="word">${WORD[g.r]}</span><span>${n>1?`${n}-leg parlay, ${hit} hit`:'Single'} at ${price(b)}${b.bonus?', bonus bet':''}</span><span class="money">${end?(g.profit>0?'+':'')+cash(g.profit):`${cash(b.stake)} to win ${cash(toWin(b))}`}</span></div>
  ${g.note?`<p class="note">${esc(g.note)}</p>`:''}${b.legs.map((l,i)=>legHtml(l,g.L[i],b.id+i)).join('')}
@@ -296,7 +307,7 @@ function section(kind){
  box.onblur=()=>setTimeout(close,120);menu.onmousedown=e=>{e.preventDefault();const li=e.target.closest('[data-n]');if(li)pick(+li.dataset.n)};what.onchange=fields;
  f.onsubmit=e=>{e.preventDefault();const bad=t=>err.textContent=t,w=what.value;err.textContent='';if(!sel)return bad(`Type a ${kind=='team'?'team':'player'}, then pick it from the menu.`);
   const g=sel.g,l={league:g.league,event:g.id,start:g.start,matchup:`${g.away.abbr} at ${g.home.abbr}`,market:kind=='team'?w:'prop'};
-  if(kind=='team'){l.side=sel.side;l.name=sel.name}else{l.stat=w;l.player=sel.name;l.pid=sel.id}
+  if(kind=='team'){l.side=sel.side;l.name=sel.name}else{l.stat=w;l.player=sel.name;l.pid=sel.id;l.team=sel.team==g.home.id?'home':sel.team==g.away.id?'away':''}
   const yes=w=='dd'||w=='td3',sp=w.startsWith('spread');
   if(yes)l.line=.5;else if(!w.startsWith('ml')){const raw=q('.line').value.trim();l.line=/^(pk|pick|pick'em)$/i.test(raw)?0:Number(raw.replace('+',''));if(!raw||!isFinite(l.line)||Math.abs(l.line)>2000)return bad('Enter the number for this bet.');if(!sp&&l.line<=0)return bad('That number should be above zero.')}
   if(!sp&&!w.startsWith('ml'))l.ou=q('.side-in').value;
